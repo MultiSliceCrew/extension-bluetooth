@@ -1,0 +1,259 @@
+package extension.bluetooth;
+
+import extension.bluetooth.native.Backend;
+import haxe.Json;
+import haxe.Timer;
+
+class Bluetooth {
+	public static final onDeviceFound:Signal<BluetoothDevice> = new Signal();
+	public static final onDeviceUpdated:Signal<BluetoothDevice> = new Signal();
+	public static final onConnected:Signal<BluetoothDevice> = new Signal();
+	public static final onDisconnected:Signal<BluetoothDevice> = new Signal();
+	public static final onPaired:Signal<BluetoothDevice> = new Signal();
+	public static final onUnpaired:Signal<BluetoothDevice> = new Signal();
+	public static final onControllerFound:Signal<BluetoothDevice> = new Signal();
+	public static final onControllerConnected:Signal<BluetoothDevice> = new Signal();
+	public static final onControllerDisconnected:Signal<BluetoothDevice> = new Signal();
+	public static final onScanStarted:Signal<Bool> = new Signal();
+	public static final onScanFinished:Signal<Bool> = new Signal();
+	public static final onStateChange:Signal<BluetoothState> = new Signal();
+	public static final onActionResult:Signal<ActionResult> = new Signal();
+
+	public static var state(get, never):BluetoothState;
+	public static var supported(get, never):Bool;
+	public static var enabled(get, never):Bool;
+	public static var scanning(get, never):Bool;
+	public static var backend(get, never):String;
+	public static var hasPermission(get, never):Bool;
+	public static var listening(default, null):Bool = false;
+	public static var lastState(default, null):BluetoothState = UNSUPPORTED;
+
+	public static var pollInterval:Int = 100;
+
+	static var known:Map<String, BluetoothDevice> = new Map();
+	static var timer:Null<Timer> = null;
+	static var autoScanTimer:Null<Timer> = null;
+
+	public static function start(watchIntervalMs:Int = 3000):Bool {
+		lastState = state;
+
+		if (!listening) {
+			listening = true;
+			Backend.startWatching(watchIntervalMs);
+			timer = new Timer(pollInterval);
+			timer.run = poll;
+		}
+
+		return supported;
+	}
+
+	public static function stop():Void {
+		if (!listening)
+			return;
+
+		listening = false;
+		stopAutoScan();
+		Backend.stopScan();
+		Backend.stopWatching();
+
+		if (timer != null) {
+			timer.stop();
+			timer = null;
+		}
+	}
+
+	public static function startScan(seconds:Int = 12):Bool {
+		if (!listening)
+			start();
+		return Backend.startScan(seconds);
+	}
+
+	public static function stopScan():Void
+		Backend.stopScan();
+
+	public static function startAutoScan(everySeconds:Int = 60, scanSeconds:Int = 10):Void {
+		stopAutoScan();
+		if (!listening)
+			start();
+
+		startScan(scanSeconds);
+		autoScanTimer = new Timer(Std.int(Math.max(everySeconds, scanSeconds + 1) * 1000));
+		autoScanTimer.run = function():Void {
+			if (enabled && !scanning)
+				startScan(scanSeconds);
+		};
+	}
+
+	public static function stopAutoScan():Void {
+		if (autoScanTimer != null) {
+			autoScanTimer.stop();
+			autoScanTimer = null;
+		}
+	}
+
+	public static function refresh():Void
+		Backend.refresh();
+
+	public static function devices():Array<BluetoothDevice> {
+		sync();
+		final result:Array<BluetoothDevice> = [for (device in known) device];
+		result.sort(compare);
+		return result;
+	}
+
+	public static function controllers():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isController) device];
+
+	public static function connectedControllers():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isController && device.connected) device];
+
+	public static function nearbyControllers():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isController && device.nearby && !device.connected) device];
+
+	public static function get(address:String):Null<BluetoothDevice>
+		return known.get(address);
+
+	public static function connect(address:String):Bool
+		return address != null && Backend.connect(address);
+
+	public static function disconnect(address:String):Bool
+		return address != null && Backend.disconnect(address);
+
+	public static function forget(address:String):Bool
+		return address != null && Backend.forget(address);
+
+	public static function isBusy(address:String):Bool
+		return address != null && Backend.isBusy(address);
+
+	public static function openSettings():Bool
+		return Backend.openSettings();
+
+	public static function requestEnable():Bool
+		return Backend.requestEnable();
+
+	public static function requestPermission():Bool
+		return Backend.requestPermission();
+
+	public static function poll():Void {
+		final content:String = Backend.pollEvents();
+		if (content == null || content.length == 0)
+			return;
+
+		var events:Array<Dynamic> = [];
+		try {
+			events = Json.parse(content);
+		} catch (e:Dynamic) {
+			return;
+		}
+
+		for (event in events)
+			handle(event);
+	}
+
+	static function handle(event:Dynamic):Void {
+		final type:String = Std.string(event.type);
+
+		switch (type) {
+			case "scanStarted":
+				for (device in known)
+					device.setNearby(false);
+				onScanStarted.dispatch(true);
+			case "scanFinished":
+				onScanFinished.dispatch(true);
+			case "state":
+				lastState = Std.int(event.state);
+				onStateChange.dispatch(lastState);
+			case "connect", "disconnect", "forget":
+				final address:String = Std.string(event.address);
+				onActionResult.dispatch({
+					action: type,
+					address: address,
+					ok: event.ok == true,
+					error: event.error != null ? Std.string(event.error) : "",
+					device: known.get(address)
+				});
+			default:
+				if (event.device == null)
+					return;
+
+				final device:BluetoothDevice = store(event.device);
+
+				switch (type) {
+					case "found":
+						onDeviceFound.dispatch(device);
+						if (device.isController && !device.connected)
+							onControllerFound.dispatch(device);
+					case "updated":
+						onDeviceUpdated.dispatch(device);
+					case "connected":
+						onConnected.dispatch(device);
+						if (device.isController)
+							onControllerConnected.dispatch(device);
+					case "disconnected":
+						onDisconnected.dispatch(device);
+						if (device.isController)
+							onControllerDisconnected.dispatch(device);
+					case "paired":
+						onPaired.dispatch(device);
+					case "unpaired":
+						onUnpaired.dispatch(device);
+				}
+		}
+	}
+
+	static function store(data:Dynamic):BluetoothDevice {
+		final address:String = Std.string(data.address);
+		var device:Null<BluetoothDevice> = known.get(address);
+		if (device == null) {
+			device = new BluetoothDevice(address);
+			known.set(address, device);
+		}
+		device.update(data);
+		return device;
+	}
+
+	static function sync():Void {
+		var list:Array<Dynamic> = [];
+		try {
+			list = Json.parse(Backend.devices());
+		} catch (e:Dynamic) {
+			return;
+		}
+
+		if (list == null)
+			return;
+
+		for (data in list)
+			store(data);
+	}
+
+	static function compare(a:BluetoothDevice, b:BluetoothDevice):Int {
+		if (a.connected != b.connected)
+			return a.connected ? -1 : 1;
+		if (a.isController != b.isController)
+			return a.isController ? -1 : 1;
+		if (a.paired != b.paired)
+			return a.paired ? -1 : 1;
+		if (a.rssi != b.rssi)
+			return b.rssi - a.rssi;
+		return Reflect.compare(a.displayName.toLowerCase(), b.displayName.toLowerCase());
+	}
+
+	static function get_state():BluetoothState
+		return Backend.state();
+
+	static function get_supported():Bool
+		return state != UNSUPPORTED;
+
+	static function get_enabled():Bool
+		return state == ON;
+
+	static function get_scanning():Bool
+		return Backend.isScanning();
+
+	static function get_backend():String
+		return Backend.name();
+
+	static function get_hasPermission():Bool
+		return Backend.hasPermission();
+}

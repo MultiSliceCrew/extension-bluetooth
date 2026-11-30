@@ -1,0 +1,33 @@
+<xml>
+	<section unless="HXBT_BUILD_INCLUDED">
+		<set name="HXBT_BUILD_INCLUDED" value="1" />
+
+		<files id="haxe">
+			<compilerflag value="-I${this_dir}/include" />
+		</files>
+
+		<files id="extension-bluetooth" dir="${this_dir}">
+			<compilerflag value="-I${this_dir}/include" />
+			<compilerflag value="-std=c++14" unless="windows" />
+			<compilerflag value="-fobjc-arc" if="macos || iphone" />
+
+			<file name="src/Core.cpp" />
+			<file name="src/BackendWindows.cpp" if="windows" />
+			<file name="src/BackendLinux.cpp" if="linux" unless="android" />
+			<file name="src/BackendApple.mm" if="macos || iphone" />
+			<file name="src/BackendNone.cpp" unless="windows || linux || macos || iphone" />
+		</files>
+
+		<target id="haxe">
+			<files id="extension-bluetooth" />
+			<lib name="Bthprops.lib" if="windows" unless="mingw" />
+			<lib name="shell32.lib" if="windows" unless="mingw" />
+			<lib name="-lbthprops" if="mingw" />
+			<vflag name="-framework" value="IOBluetooth" if="macos" />
+			<vflag name="-framework" value="AppKit" if="macos" />
+			<vflag name="-framework" value="Foundation" if="macos || iphone" />
+			<vflag name="-framework" value="GameController" if="iphone" />
+			<vflag name="-framework" value="UIKit" if="iphone" />
+		</target>
+	</section>
+</xml>

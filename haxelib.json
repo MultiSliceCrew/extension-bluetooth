@@ -1,0 +1,12 @@
+{
+	"name": "extension-bluetooth",
+	"url": "https://github.com/MultiSliceCrew/extension-bluetooth",
+	"license": "MIT",
+	"tags": ["bluetooth", "gamepad", "controller", "android", "ios", "windows", "mac", "linux", "cpp"],
+	"description": "Find, pair, connect and disconnect Bluetooth devices and game controllers from Haxe, with a native C++ backend on Windows, macOS, Linux and iOS and a Java bridge on Android.",
+	"version": "1.0.0",
+	"classPath": "src",
+	"releasenote": "First release",
+	"contributors": ["Brenninho123"],
+	"dependencies": {}
+}
