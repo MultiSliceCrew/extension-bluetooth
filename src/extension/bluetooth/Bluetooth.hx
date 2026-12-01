@@ -181,7 +181,7 @@ class Bluetooth {
 				switch (type) {
 					case "found":
 						onDeviceFound.dispatch(device);
-						if (device.isController && !device.connected)
+						if (device.isController && !device.connected && device.nearby)
 							onControllerFound.dispatch(device);
 					case "updated":
 						onDeviceUpdated.dispatch(device);
