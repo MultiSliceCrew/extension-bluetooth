@@ -18,6 +18,8 @@ class BluetoothDevice {
 	public var busy(get, never):Bool;
 	public var displayName(get, never):String;
 	public var signal(get, never):Float;
+	public var batteryLow(get, never):Bool;
+	public var remembered(get, never):Bool;
 
 	public function new(address:String) {
 		this.address = address;
@@ -76,4 +78,10 @@ class BluetoothDevice {
 			return 0;
 		return Math.max(0, Math.min(1, (rssi + 100) / 60));
 	}
+
+	function get_batteryLow():Bool
+		return battery >= 0 && battery <= Bluetooth.batteryLowThreshold;
+
+	function get_remembered():Bool
+		return Bluetooth.isRemembered(address);
 }

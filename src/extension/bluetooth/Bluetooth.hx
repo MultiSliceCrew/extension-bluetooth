@@ -4,6 +4,8 @@ import extension.bluetooth.native.Backend;
 import haxe.Json;
 import haxe.Timer;
 
+using StringTools;
+
 class Bluetooth {
 	public static final onDeviceFound:Signal<BluetoothDevice> = new Signal();
 	public static final onDeviceUpdated:Signal<BluetoothDevice> = new Signal();
@@ -18,6 +20,9 @@ class Bluetooth {
 	public static final onScanFinished:Signal<Bool> = new Signal();
 	public static final onStateChange:Signal<BluetoothState> = new Signal();
 	public static final onActionResult:Signal<ActionResult> = new Signal();
+	public static final onBatteryLow:Signal<BluetoothDevice> = new Signal();
+	public static final onBatteryChanged:Signal<BluetoothDevice> = new Signal();
+	public static final onRememberedChanged:Signal<Array<String>> = new Signal();
 
 	public static var state(get, never):BluetoothState;
 	public static var supported(get, never):Bool;
@@ -29,6 +34,30 @@ class Bluetooth {
 	public static var lastState(default, null):BluetoothState = UNSUPPORTED;
 
 	public static var pollInterval:Int = 100;
+
+	/**
+	 * Battery level, in percent, at which `onBatteryLow` is sent for a connected controller.
+	 */
+	public static var batteryLowThreshold:Int = 20;
+
+	/**
+	 * Connects remembered controllers again when they are found nearby.
+	 */
+	public static var autoReconnect:Bool = false;
+
+	/**
+	 * Remembers every controller that connects, so `autoReconnect` can bring it back.
+	 */
+	public static var rememberConnected:Bool = true;
+
+	/**
+	 * Addresses of the remembered controllers, most recent first. Save it and give it back with `setRemembered()`.
+	 */
+	public static var remembered(default, null):Array<String> = [];
+
+	static var lastBattery:Map<String, Int> = new Map();
+	static var batteryWarned:Map<String, Bool> = new Map();
+	static var reconnecting:Map<String, Float> = new Map();
 
 	static var known:Map<String, BluetoothDevice> = new Map();
 	static var timer:Null<Timer> = null;
@@ -113,6 +142,107 @@ class Bluetooth {
 	public static function get(address:String):Null<BluetoothDevice>
 		return known.get(address);
 
+	/**
+	 * Finds the connected controller whose name is closest to a gamepad name, such as the one reported by the input system.
+	 */
+	public static function controllerByName(name:String):Null<BluetoothDevice> {
+		final connected:Array<BluetoothDevice> = connectedControllers();
+		if (connected.length == 0)
+			return null;
+		if (name == null || name.length == 0)
+			return connected.length == 1 ? connected[0] : null;
+		final wanted:String = simplify(name);
+		var best:Null<BluetoothDevice> = null;
+		var bestScore:Int = 0;
+		for (device in connected) {
+			final score:Int = matchScore(wanted, simplify(device.displayName));
+			if (score > bestScore) {
+				best = device;
+				bestScore = score;
+			}
+		}
+		if (best == null && connected.length == 1)
+			return connected[0];
+		return best;
+	}
+
+	/**
+	 * The battery of the connected controller matching a gamepad name, or `-1` when it is unknown.
+	 */
+	public static function batteryOf(name:String):Int {
+		final device:Null<BluetoothDevice> = controllerByName(name);
+		return device != null ? device.battery : -1;
+	}
+
+	public static function remember(address:String):Void {
+		if (address == null || address.length == 0)
+			return;
+		remembered.remove(address);
+		remembered.unshift(address);
+		while (remembered.length > 8)
+			remembered.pop();
+		onRememberedChanged.dispatch(remembered.copy());
+	}
+
+	public static function unremember(address:String):Void {
+		if (remembered.remove(address))
+			onRememberedChanged.dispatch(remembered.copy());
+	}
+
+	public static function setRemembered(addresses:Array<String>):Void {
+		remembered = addresses == null ? [] : [for (address in addresses) if (address != null && address.length > 0) address];
+	}
+
+	public static function isRemembered(address:String):Bool
+		return remembered.contains(address);
+
+	static function simplify(value:String):String
+		return ~/[^a-z0-9]+/g.replace(value.toLowerCase(), " ").trim();
+
+	static function matchScore(a:String, b:String):Int {
+		if (a == b)
+			return 1000;
+		if (a.indexOf(b) != -1 || b.indexOf(a) != -1)
+			return 500;
+		var score:Int = 0;
+		final words:Array<String> = b.split(" ");
+		for (word in a.split(" "))
+			if (word.length > 1 && words.contains(word))
+				score += word.length;
+		return score;
+	}
+
+	static function checkBattery(device:BluetoothDevice):Void {
+		if (!device.isController || device.battery < 0)
+			return;
+		final previous:Null<Int> = lastBattery.get(device.address);
+		if (previous != device.battery) {
+			lastBattery.set(device.address, device.battery);
+			onBatteryChanged.dispatch(device);
+		}
+		if (!device.connected)
+			return;
+		if (device.battery <= batteryLowThreshold) {
+			if (!batteryWarned.exists(device.address)) {
+				batteryWarned.set(device.address, true);
+				onBatteryLow.dispatch(device);
+			}
+		} else if (device.battery > batteryLowThreshold + 5) {
+			batteryWarned.remove(device.address);
+		}
+	}
+
+	static function tryReconnect(device:BluetoothDevice):Void {
+		if (!autoReconnect || !device.isController || device.connected || device.busy || !remembered.contains(device.address))
+			return;
+		final now:Float = Timer.stamp();
+		final last:Null<Float> = reconnecting.get(device.address);
+		if (last != null && now - last < 20)
+			return;
+		reconnecting.set(device.address, now);
+		connect(device.address);
+	}
+
 	public static function connect(address:String):Bool
 		return address != null && Backend.connect(address);
 
@@ -181,23 +311,33 @@ class Bluetooth {
 				switch (type) {
 					case "found":
 						onDeviceFound.dispatch(device);
-						if (device.isController && !device.connected && device.nearby)
+						if (device.isController && !device.connected && device.nearby) {
 							onControllerFound.dispatch(device);
+							tryReconnect(device);
+						}
 					case "updated":
 						onDeviceUpdated.dispatch(device);
 					case "connected":
 						onConnected.dispatch(device);
-						if (device.isController)
+						if (device.isController) {
+							reconnecting.remove(device.address);
+							if (rememberConnected)
+								remember(device.address);
 							onControllerConnected.dispatch(device);
+						}
 					case "disconnected":
 						onDisconnected.dispatch(device);
-						if (device.isController)
+						if (device.isController) {
+							batteryWarned.remove(device.address);
 							onControllerDisconnected.dispatch(device);
+						}
 					case "paired":
 						onPaired.dispatch(device);
 					case "unpaired":
 						onUnpaired.dispatch(device);
+						unremember(device.address);
 				}
+				checkBattery(device);
 		}
 	}
 
