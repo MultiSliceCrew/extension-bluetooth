@@ -4,9 +4,9 @@
 	"license": "MIT",
 	"tags": ["bluetooth", "gamepad", "controller", "android", "ios", "windows", "mac", "linux", "cpp"],
 	"description": "Find, pair, connect and disconnect Bluetooth devices and game controllers from Haxe, with a native C++ backend on Windows, macOS, Linux and iOS and a Java bridge on Android.",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"classPath": "src",
-	"releasenote": "First release",
+	"releasenote": "Auto reconnect, remembered controllers, battery warnings and gamepad name matching",
 	"contributors": ["Brenninho123"],
 	"dependencies": {}
 }

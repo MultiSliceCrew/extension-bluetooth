@@ -52,6 +52,21 @@ Events: `onDeviceFound`, `onDeviceUpdated`, `onConnected`, `onDisconnected`, `on
 
 Scans, pairing and connections run on background threads. Results are queued and delivered on the main thread by `Bluetooth.poll()`, which `start()` runs on a timer.
 
+## Reconnecting and battery
+
+```haxe
+Bluetooth.setRemembered(savedAddresses);
+Bluetooth.onRememberedChanged.add(addresses -> save(addresses));
+Bluetooth.autoReconnect = true;
+
+Bluetooth.batteryLowThreshold = 15;
+Bluetooth.onBatteryLow.add(device -> showWarning(device.displayName, device.battery));
+
+var battery:Int = Bluetooth.batteryOf(FlxG.gamepads.lastActive.name);
+```
+
+Controllers are remembered when they connect. With `autoReconnect`, a remembered controller that shows up in a scan is connected again (at most once every 20 seconds). `controllerByName()` finds the connected Bluetooth controller that best matches a gamepad name, or the only connected one.
+
 ## Permissions
 
 - Android: the manifest asks for `BLUETOOTH_SCAN` (marked `neverForLocation`) and `BLUETOOTH_CONNECT` on Android 12+, and `BLUETOOTH`, `BLUETOOTH_ADMIN` and `ACCESS_FINE_LOCATION` before that. Call `Bluetooth.requestPermission()` before scanning.

@@ -1,3 +1,12 @@
+1.1.0 (12/02/2026)
+------------------
+
+* `autoReconnect` connects remembered controllers again when they are found nearby
+* Controllers are remembered when they connect (`rememberConnected`), with `remembered`, `remember()`, `unremember()`, `setRemembered()` and `onRememberedChanged` so the game can save the list
+* `onBatteryLow` once a connected controller goes under `batteryLowThreshold`, and `onBatteryChanged`
+* `controllerByName()` and `batteryOf()` match a connected Bluetooth controller to the gamepad name reported by the input system
+* `BluetoothDevice.batteryLow` and `BluetoothDevice.remembered`
+
 1.0.0 (11/30/2026)
 ------------------
 
