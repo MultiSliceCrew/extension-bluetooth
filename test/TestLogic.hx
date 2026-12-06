@@ -1,0 +1,98 @@
+import extension.bluetooth.Bluetooth;
+import extension.bluetooth.ControllerSlots;
+
+class TestLogic {
+	static var checks:Int = 0;
+	static var failures:Int = 0;
+	static var clock:Float = 1000;
+
+	static function check(value:Bool, label:String):Void {
+		checks++;
+		if (!value) {
+			failures++;
+			Sys.println("FAIL " + label);
+		}
+	}
+
+	static function pad(address:String, name:String, connected:Bool, ?battery:Int = -1, ?rssi:Int = -60):Dynamic
+		return {
+			address: address,
+			name: name,
+			icon: "input-gaming",
+			deviceClass: 0x0508,
+			paired: true,
+			connected: connected,
+			nearby: true,
+			battery: battery,
+			rssi: rssi
+		};
+
+	static function event(type:String, device:Dynamic):Void
+		Bluetooth.simulate({type: type, device: device});
+
+	static function main():Void {
+		Bluetooth.now = () -> clock;
+
+		var waited:Dynamic = "none";
+		Bluetooth.waitForController(0, device -> waited = device == null ? null : device.address);
+
+		final changes:Array<String> = [];
+		ControllerSlots.onSlotChanged.add(change -> changes.push('${change.slot}:${change.previous}>${change.address}'));
+		ControllerSlots.enable(2);
+
+		event("connected", pad("A", "Xbox Wireless Controller", true, 80));
+		check(waited == "A", "waitForController resolves on connect");
+		check(Bluetooth.get("A").isController, "simulated device is a controller");
+		check(ControllerSlots.slotOf("A") == 0, "first controller gets slot 0");
+
+		event("connected", pad("B", "DualSense Wireless Controller", true));
+		check(ControllerSlots.slotOf("B") == 1, "second controller gets slot 1");
+
+		var full:String = "";
+		ControllerSlots.onFull.add(device -> full = device.address);
+		event("connected", pad("C", "Pro Controller", true));
+		check(full == "C" && ControllerSlots.slotOf("C") == -1, "full slots");
+
+		event("disconnected", pad("A", "Xbox Wireless Controller", false));
+		check(ControllerSlots.slotOf("A") == -1 && ControllerSlots.reservedSlotOf("A") == 0, "disconnect keeps the slot reserved");
+		event("connected", pad("A", "Xbox Wireless Controller", true));
+		check(ControllerSlots.slotOf("A") == 0, "reconnect returns to the same slot");
+
+		check(ControllerSlots.swap(0, 1) && ControllerSlots.slotOf("A") == 1 && ControllerSlots.slotOf("B") == 0, "swap");
+		check(ControllerSlots.assign("A", 0) && ControllerSlots.slotOf("A") == 0 && ControllerSlots.slotOf("B") == 1, "assign moves the other one");
+		check(ControllerSlots.release(1) && ControllerSlots.count() == 1, "release");
+		ControllerSlots.resize(3);
+		check(ControllerSlots.slots.length == 3, "resize");
+		check(changes.length > 0 && changes[0] == "0:null>A", "slot change events " + changes.join(","));
+
+		var unstable:String = "";
+		Bluetooth.onUnstable.add(device -> unstable = device.address);
+		for (i in 0...3) {
+			clock += 5;
+			event("connected", pad("B", "DualSense Wireless Controller", true));
+			clock += 5;
+			event("disconnected", pad("B", "DualSense Wireless Controller", false));
+		}
+		check(unstable == "B", "unstable after many disconnects");
+		final stats = Bluetooth.statsOf("B");
+		check(stats.connects == 3 && stats.disconnects == 3, "stats count " + stats);
+		clock += 120;
+		check(!stats.unstable, "unstable clears after the window");
+
+		event("updated", pad("A", "Xbox Wireless Controller", true, 80));
+		clock += 600;
+		event("updated", pad("A", "Xbox Wireless Controller", true, 70));
+		final left:Float = Bluetooth.batteryMinutesLeft("A");
+		check(Math.abs(left - 70) < 0.01, "battery minutes left " + left);
+
+		event("found", pad("D", "8BitDo Controller", false, -1, -40));
+		check(Bluetooth.nearest(true).address == "D", "nearest controller");
+
+		event("unpaired", pad("A", "Xbox Wireless Controller", false));
+		check(ControllerSlots.slotOf("A") == -1 && ControllerSlots.reservedSlotOf("A") == -1, "unpair frees the slot");
+
+		Sys.println('$checks checks, $failures failures');
+		if (failures > 0)
+			Sys.exit(1);
+	}
+}

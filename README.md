@@ -67,6 +67,37 @@ var battery:Int = Bluetooth.batteryOf(FlxG.gamepads.lastActive.name);
 
 Controllers are remembered when they connect. With `autoReconnect`, a remembered controller that shows up in a scan is connected again (at most once every 20 seconds). `controllerByName()` finds the connected Bluetooth controller that best matches a gamepad name, or the only connected one.
 
+## Player slots
+
+```haxe
+ControllerSlots.enable(4);
+ControllerSlots.onSlotChanged.add(change -> trace('player ${change.slot + 1}: ${change.address}'));
+ControllerSlots.onFull.add(device -> showMessage(device.displayName + " has no free slot"));
+
+var player1 = ControllerSlots.deviceAt(0);
+ControllerSlots.swap(0, 1);
+ControllerSlots.assign(address, 2);
+```
+
+Connected controllers take the first free slot. With `keepReserved` (on by default), a controller that disconnects keeps its slot, and gets it back when it reconnects. Unpairing a controller frees its slot.
+
+## Connection stats
+
+```haxe
+Bluetooth.onUnstable.add(device -> showWarning(device.displayName + " keeps disconnecting"));
+var stats = Bluetooth.statsOf(address);
+trace(stats.connects, stats.disconnects, stats.connectedSeconds, stats.unstable);
+var minutes = Bluetooth.batteryMinutesLeft(address);
+
+Bluetooth.waitForController(30, device -> device != null ? startGame(device) : showHelp());
+var closest = Bluetooth.nearest(true);
+var headphones = Bluetooth.devicesOfKind(HEADPHONES);
+```
+
+A device is unstable after `unstableDisconnects` disconnects inside `unstableWindow` seconds (3 in 60 by default). `batteryMinutesLeft` estimates from the battery levels seen since the controller connected, and returns -1 until it has enough data.
+
+`Bluetooth.simulate(event)` feeds a backend event by hand, which helps when testing menus without real devices.
+
 ## Permissions
 
 - Android: the manifest asks for `BLUETOOTH_SCAN` (marked `neverForLocation`) and `BLUETOOTH_CONNECT` on Android 12+, and `BLUETOOTH`, `BLUETOOTH_ADMIN` and `ACCESS_FINE_LOCATION` before that. Call `Bluetooth.requestPermission()` before scanning.

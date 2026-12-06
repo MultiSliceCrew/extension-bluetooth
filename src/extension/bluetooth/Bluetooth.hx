@@ -23,6 +23,14 @@ class Bluetooth {
 	public static final onBatteryLow:Signal<BluetoothDevice> = new Signal();
 	public static final onBatteryChanged:Signal<BluetoothDevice> = new Signal();
 	public static final onRememberedChanged:Signal<Array<String>> = new Signal();
+	public static final onUnstable:Signal<BluetoothDevice> = new Signal();
+
+	public static var unstableDisconnects:Int = 3;
+	public static var unstableWindow:Float = 60;
+	public static var now:Void->Float = Timer.stamp;
+
+	static var stats:Map<String, DeviceStats> = new Map();
+	static var waiting:Array<{callback:Null<BluetoothDevice>->Void, timer:Null<Timer>}> = [];
 
 	public static var state(get, never):BluetoothState;
 	public static var supported(get, never):Bool;
@@ -213,6 +221,8 @@ class Bluetooth {
 	}
 
 	static function checkBattery(device:BluetoothDevice):Void {
+		if (device.battery >= 0 && device.connected)
+			statsOf(device.address).battery(now(), device.battery);
 		if (!device.isController || device.battery < 0)
 			return;
 		final previous:Null<Int> = lastBattery.get(device.address);
@@ -241,6 +251,67 @@ class Bluetooth {
 			return;
 		reconnecting.set(device.address, now);
 		connect(device.address);
+	}
+
+	public static function statsOf(address:String):DeviceStats {
+		var result:Null<DeviceStats> = stats.get(address);
+		if (result == null) {
+			result = new DeviceStats(address);
+			stats.set(address, result);
+		}
+		return result;
+	}
+
+	public static function batteryMinutesLeft(address:String):Float {
+		final result:Null<DeviceStats> = stats.get(address);
+		return result == null ? -1 : result.batteryMinutesLeft();
+	}
+
+	public static function nearest(?controllersOnly:Bool = false):Null<BluetoothDevice> {
+		var best:Null<BluetoothDevice> = null;
+		for (device in known) {
+			if (!device.nearby || device.rssi == 0 || (controllersOnly && !device.isController))
+				continue;
+			if (best == null || device.rssi > best.rssi)
+				best = device;
+		}
+		return best;
+	}
+
+	public static function devicesOfKind(kind:DeviceKind):Array<BluetoothDevice>
+		return [for (device in devices()) if (device.kind == kind) device];
+
+	public static function waitForController(timeoutSeconds:Float, callback:Null<BluetoothDevice>->Void):Void {
+		if (callback == null)
+			return;
+		final connected:Array<BluetoothDevice> = connectedControllers();
+		if (connected.length > 0) {
+			callback(connected[0]);
+			return;
+		}
+		final entry:{callback:Null<BluetoothDevice>->Void, timer:Null<Timer>} = {callback: callback, timer: null};
+		waiting.push(entry);
+		if (timeoutSeconds > 0) {
+			entry.timer = Timer.delay(() -> {
+				if (waiting.remove(entry))
+					entry.callback(null);
+			}, Std.int(timeoutSeconds * 1000));
+		}
+	}
+
+	public static function simulate(event:Dynamic):Void
+		handle(event);
+
+	static function resolveWaiting(device:BluetoothDevice):Void {
+		if (waiting.length == 0)
+			return;
+		final entries = waiting.copy();
+		waiting = [];
+		for (entry in entries) {
+			if (entry.timer != null)
+				entry.timer.stop();
+			entry.callback(device);
+		}
 	}
 
 	public static function connect(address:String):Bool
@@ -318,15 +389,22 @@ class Bluetooth {
 					case "updated":
 						onDeviceUpdated.dispatch(device);
 					case "connected":
+						statsOf(device.address).connected(now());
 						onConnected.dispatch(device);
 						if (device.isController) {
 							reconnecting.remove(device.address);
 							if (rememberConnected)
 								remember(device.address);
 							onControllerConnected.dispatch(device);
+							resolveWaiting(device);
 						}
 					case "disconnected":
+						final deviceStats:DeviceStats = statsOf(device.address);
+						final wasUnstable:Bool = deviceStats.unstable;
+						deviceStats.disconnected(now());
 						onDisconnected.dispatch(device);
+						if (!wasUnstable && deviceStats.unstable)
+							onUnstable.dispatch(device);
 						if (device.isController) {
 							batteryWarned.remove(device.address);
 							onControllerDisconnected.dispatch(device);
