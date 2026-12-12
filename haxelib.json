@@ -4,9 +4,9 @@
 	"license": "MIT",
 	"tags": ["bluetooth", "audio", "latency", "gamepad", "controller", "android", "ios", "windows", "mac", "linux", "cpp"],
 	"description": "Find, pair, connect and disconnect Bluetooth devices and game controllers from Haxe, with a native C++ backend on Windows, macOS, Linux and iOS and a Java bridge on Android.",
-	"version": "1.3.0",
+	"version": "1.4.0",
 	"classPath": "src",
-	"releasenote": "Bluetooth audio route, latency estimates and suggested audio offset",
+	"releasenote": "ControllerPresence to hide touch controls while a controller is connected",
 	"contributors": ["Brenninho123"],
 	"dependencies": {}
 }

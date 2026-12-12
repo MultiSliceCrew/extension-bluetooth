@@ -52,6 +52,22 @@ Events: `onDeviceFound`, `onDeviceUpdated`, `onConnected`, `onDisconnected`, `on
 
 Scans, pairing and connections run on background threads. Results are queued and delivered on the main thread by `Bluetooth.poll()`, which `start()` runs on a timer.
 
+## Controller presence
+
+`ControllerPresence` tells whether the player has a controller, so the game can hide its touch controls.
+
+```haxe
+import extension.bluetooth.ControllerPresence;
+
+ControllerPresence.onChange.add(active -> touchControls.visible = !active);
+
+FlxG.gamepads.deviceConnected.add(pad -> ControllerPresence.addSystem(Std.string(pad.id), pad.name));
+FlxG.gamepads.deviceDisconnected.add(pad -> ControllerPresence.removeSystem(Std.string(pad.id)));
+FlxG.signals.preUpdate.add(ControllerPresence.update);
+```
+
+Connected Bluetooth controllers count too (`includeBluetooth`), and a controller seen by both is counted once. Names in `ignoredNames`, like fingerprint readers and `gpio-keys` that some phones report as gamepads, never count. `disconnectGrace` (1.5 seconds) and `connectDelay` (0) stop the controls from flickering when a controller drops for a moment. `controllers()`, `count()` and `primaryType()` give the list and the type for button prompts.
+
 ## Reconnecting and battery
 
 ```haxe

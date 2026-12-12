@@ -1,3 +1,12 @@
+1.4.0 (12/12/2026)
+------------------
+
+* `ControllerPresence` tells whether a real controller is connected, from the input system's gamepads and the connected Bluetooth controllers
+* Phone sensors and buttons reported as gamepads (fingerprint readers, `gpio-keys` and others in `ignoredNames`) are ignored
+* `connectDelay` and `disconnectGrace` keep touch controls from flickering on short drops
+* `onChange`, `onAdded`, `onRemoved`, `controllers()`, `count()` and `primaryType()` for button prompts
+* The same controller seen by Bluetooth and the input system is counted once
+
 1.3.0 (12/11/2026)
 ------------------
 
