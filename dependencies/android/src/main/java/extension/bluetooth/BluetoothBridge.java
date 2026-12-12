@@ -12,6 +12,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -71,6 +76,21 @@ public class BluetoothBridge {
     private static JSONArray events = new JSONArray();
 
     private static BroadcastReceiver receiver = null;
+    private static Object audioCallback = null;
+    private static String routeKey = null;
+    private static String measuredKey = null;
+    private static int measuredLatency = -1;
+    private static final int TYPE_BLUETOOTH_A2DP = 8;
+    private static final int TYPE_HEARING_AID = 23;
+    private static final int TYPE_BLE_HEADSET = 26;
+    private static final int TYPE_BLE_SPEAKER = 27;
+    private static final int TYPE_BLE_BROADCAST = 30;
+    private static final Runnable routeTask = new Runnable() {
+        @Override
+        public void run() {
+            pushRouteIfChanged();
+        }
+    };
     private static BluetoothProfile hidProxy = null;
     private static boolean scanning = false;
     private static boolean watching = false;
@@ -444,6 +464,8 @@ public class BluetoothBridge {
             receiver = null;
         }
 
+        registerAudioCallback();
+
         BluetoothAdapter adapter = adapter();
         if (adapter != null && hidProxy == null && canConnect()) {
             try {
@@ -575,6 +597,146 @@ public class BluetoothBridge {
         }
         if (type != null)
             pushResult(type, address, ok, error);
+    }
+
+    private static AudioManager audioManager() {
+        Context ctx = context();
+        return ctx != null ? (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE) : null;
+    }
+
+    private static boolean isBluetoothOutput(int type) {
+        return type == TYPE_BLUETOOTH_A2DP || type == TYPE_HEARING_AID || type == TYPE_BLE_HEADSET || type == TYPE_BLE_SPEAKER || type == TYPE_BLE_BROADCAST;
+    }
+
+    private static boolean isLeAudio(int type) {
+        return type == TYPE_BLE_HEADSET || type == TYPE_BLE_SPEAKER || type == TYPE_BLE_BROADCAST;
+    }
+
+    private static void registerAudioCallback() {
+        if (audioCallback != null || Build.VERSION.SDK_INT < 23)
+            return;
+        AudioManager manager = audioManager();
+        if (manager == null)
+            return;
+        try {
+            AudioDeviceCallback callback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
+                    scheduleRoute();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
+                    scheduleRoute();
+                }
+            };
+            manager.registerAudioDeviceCallback(callback, handler);
+            audioCallback = callback;
+        } catch (Exception e) {
+            audioCallback = null;
+        }
+    }
+
+    private static void scheduleRoute() {
+        handler.removeCallbacks(routeTask);
+        handler.postDelayed(routeTask, 400);
+    }
+
+    private static void pushRouteIfChanged() {
+        JSONObject route = currentRoute();
+        String key = route.optBoolean("bluetooth") + "|" + route.optString("address") + "|" + route.optString("name") + "|" + route.optInt("measuredMs", -1);
+        if (key.equals(routeKey))
+            return;
+        routeKey = key;
+        try {
+            JSONObject json = new JSONObject();
+            json.put("type", "audioRoute");
+            json.put("route", route);
+            push(json);
+        } catch (Exception e) {
+        }
+    }
+
+    private static int measureOutputLatency() {
+        try {
+            int rate = 48000;
+            int channels = AudioFormat.CHANNEL_OUT_STEREO;
+            int encoding = AudioFormat.ENCODING_PCM_16BIT;
+            int size = AudioTrack.getMinBufferSize(rate, channels, encoding);
+            if (size <= 0)
+                return -1;
+            AudioTrack track = new AudioTrack(AudioManager.STREAM_MUSIC, rate, channels, encoding, size, AudioTrack.MODE_STREAM);
+            try {
+                Method method = AudioTrack.class.getMethod("getLatency");
+                Object value = method.invoke(track);
+                if (value instanceof Integer) {
+                    int buffer = (int) (size * 1000L / (rate * 4L));
+                    int latency = (Integer) value - buffer;
+                    return latency > 0 ? latency : -1;
+                }
+            } finally {
+                track.release();
+            }
+        } catch (Throwable e) {
+        }
+        return -1;
+    }
+
+    private static JSONObject currentRoute() {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("bluetooth", false);
+            if (Build.VERSION.SDK_INT < 23)
+                return json;
+            AudioManager manager = audioManager();
+            if (manager == null)
+                return json;
+
+            AudioDeviceInfo active = null;
+            for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int type = device.getType();
+                if (!isBluetoothOutput(type))
+                    continue;
+                if (type == TYPE_BLUETOOTH_A2DP && !isA2dpActive(manager))
+                    continue;
+                active = device;
+                break;
+            }
+            if (active == null)
+                return json;
+
+            String name = active.getProductName() != null ? active.getProductName().toString() : "";
+            String address = Build.VERSION.SDK_INT >= 28 && active.getAddress() != null ? active.getAddress() : "";
+            boolean le = isLeAudio(active.getType());
+            String key = address + "|" + name + "|" + active.getType();
+            if (!key.equals(measuredKey)) {
+                measuredKey = key;
+                measuredLatency = measureOutputLatency();
+            }
+
+            json.put("bluetooth", true);
+            json.put("name", name);
+            json.put("address", address);
+            json.put("leAudio", le);
+            json.put("hearingAid", active.getType() == TYPE_HEARING_AID);
+            json.put("codec", le ? "lc3" : "");
+            json.put("measuredMs", measuredLatency);
+        } catch (Exception e) {
+        }
+        return json;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean isA2dpActive(AudioManager manager) {
+        try {
+            return manager.isBluetoothA2dpOn();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public static String audioRoute() {
+        return currentRoute().toString();
     }
 
     public static boolean startWatching(int interval) {
