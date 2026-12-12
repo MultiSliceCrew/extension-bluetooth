@@ -98,6 +98,25 @@ A device is unstable after `unstableDisconnects` disconnects inside `unstableWin
 
 `Bluetooth.simulate(event)` feeds a backend event by hand, which helps when testing menus without real devices.
 
+## Bluetooth audio and latency
+
+Bluetooth headphones and speakers play the sound late, which throws off rhythm games. The extension tracks where the game sound goes and how late it is:
+
+```haxe
+Bluetooth.onAudioRouteChanged.add(route -> {
+	if (route.bluetooth)
+		Options.audioOffset = Bluetooth.suggestedOffset();
+});
+Bluetooth.start();
+```
+
+- `audioRoute` has the device name and address, the codec when known, `measuredMs` (Android measures the real output latency) and `estimatedMs` (from the codec: SBC, AAC, aptX, aptX LL, aptX Adaptive, LDAC, LC3 for LE Audio).
+- `suggestedOffset()` is 0 on the device's own speakers, and the calibrated, measured or estimated latency on Bluetooth.
+- `setCalibration(address, ms)` keeps the offset the player calibrated for each device. Save `calibrations()` and give it back with `setCalibrations()`.
+- `onAudioConnected`, `onAudioDisconnected`, `audioDevices()`, `connectedAudio()`, `activeAudio()`, `BluetoothDevice.isAudio` and `BluetoothDevice.latency`.
+
+On desktop the route is the connected Bluetooth audio device and the latency is an estimate.
+
 ## Permissions
 
 - Android: the manifest asks for `BLUETOOTH_SCAN` (marked `neverForLocation`) and `BLUETOOTH_CONNECT` on Android 12+, and `BLUETOOTH`, `BLUETOOTH_ADMIN` and `ACCESS_FINE_LOCATION` before that. Call `Bluetooth.requestPermission()` before scanning.

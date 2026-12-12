@@ -1,3 +1,13 @@
+1.3.0 (12/11/2026)
+------------------
+
+* Bluetooth audio route: `audioRoute`, `onAudioRouteChanged`, `activeAudio()`, `audioDevices()` and `connectedAudio()`
+* `suggestedOffset()` for rhythm games, from the calibrated, measured or estimated latency of the route
+* Per-device calibration with `setCalibration()`, `clearCalibration()`, `calibrations()`, `setCalibrations()` and `onCalibrationChanged`
+* `AudioLatency` estimates by codec (SBC, AAC, aptX, aptX HD, aptX LL, aptX Adaptive, LDAC, LC3)
+* Android reports route changes with `AudioDeviceCallback`, detects LE Audio and hearing aids, and measures the output latency
+* `onAudioConnected`, `onAudioDisconnected`, `BluetoothDevice.isAudio` and `BluetoothDevice.latency`
+
 1.1.0 (12/02/2026)
 ------------------
 
