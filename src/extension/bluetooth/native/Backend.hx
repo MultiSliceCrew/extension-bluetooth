@@ -192,6 +192,14 @@ class Backend {
 		#end
 	}
 
+	public static function audioRoute():String {
+		#if android
+		return call("audioRoute", "()Ljava/lang/String;", [], "");
+		#else
+		return "";
+		#end
+	}
+
 	public static function name():String {
 		#if android
 		return "android";

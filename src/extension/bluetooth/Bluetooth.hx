@@ -24,6 +24,18 @@ class Bluetooth {
 	public static final onBatteryChanged:Signal<BluetoothDevice> = new Signal();
 	public static final onRememberedChanged:Signal<Array<String>> = new Signal();
 	public static final onUnstable:Signal<BluetoothDevice> = new Signal();
+	public static final onAudioConnected:Signal<BluetoothDevice> = new Signal();
+	public static final onAudioDisconnected:Signal<BluetoothDevice> = new Signal();
+	public static final onAudioRouteChanged:Signal<AudioRoute> = new Signal();
+	public static final onCalibrationChanged:Signal<Map<String, Int>> = new Signal();
+
+	/**
+	 * Where the game sound is playing right now. `bluetooth` is false when it plays on the device's own speakers or a cable.
+	 */
+	public static var audioRoute(default, null):AudioRoute = emptyRoute();
+
+	static var nativeRoute:Bool = false;
+	static var calibrated:Map<String, Int> = new Map();
 
 	public static var unstableDisconnects:Int = 3;
 	public static var unstableWindow:Float = 60;
@@ -77,6 +89,7 @@ class Bluetooth {
 		if (!listening) {
 			listening = true;
 			Backend.startWatching(watchIntervalMs);
+			readNativeRoute();
 			timer = new Timer(pollInterval);
 			timer.run = poll;
 		}
@@ -364,6 +377,9 @@ class Bluetooth {
 			case "state":
 				lastState = Std.int(event.state);
 				onStateChange.dispatch(lastState);
+			case "audioRoute":
+				nativeRoute = true;
+				applyRoute(event.route);
 			case "connect", "disconnect", "forget":
 				final address:String = Std.string(event.address);
 				onActionResult.dispatch({
@@ -391,6 +407,10 @@ class Bluetooth {
 					case "connected":
 						statsOf(device.address).connected(now());
 						onConnected.dispatch(device);
+						if (device.isAudio) {
+							onAudioConnected.dispatch(device);
+							deriveRoute();
+						}
 						if (device.isController) {
 							reconnecting.remove(device.address);
 							if (rememberConnected)
@@ -403,6 +423,10 @@ class Bluetooth {
 						final wasUnstable:Bool = deviceStats.unstable;
 						deviceStats.disconnected(now());
 						onDisconnected.dispatch(device);
+						if (device.isAudio) {
+							onAudioDisconnected.dispatch(device);
+							deriveRoute();
+						}
 						if (!wasUnstable && deviceStats.unstable)
 							onUnstable.dispatch(device);
 						if (device.isController) {
@@ -417,6 +441,170 @@ class Bluetooth {
 				}
 				checkBattery(device);
 		}
+	}
+
+	public static function audioDevices():Array<BluetoothDevice>
+		return devices().filter(device -> device.isAudio);
+
+	public static function connectedAudio():Array<BluetoothDevice>
+		return devices().filter(device -> device.isAudio && device.connected);
+
+	/**
+	 * The Bluetooth audio device the game sound goes to, or null when it doesn't use Bluetooth.
+	 */
+	public static function activeAudio():Null<BluetoothDevice>
+		return audioRoute.bluetooth ? audioRoute.device : null;
+
+	/**
+	 * How late the sound is heard on a device, in milliseconds: the calibrated value if there is one, else the measured or estimated one.
+	 */
+	public static function latencyOf(device:BluetoothDevice):Int {
+		if (device == null)
+			return 0;
+		if (calibrated.exists(device.address))
+			return calibrated.get(device.address);
+		if (audioRoute.bluetooth && audioRoute.address == device.address)
+			return routeLatency(audioRoute);
+		return AudioLatency.estimateDevice(device);
+	}
+
+	/**
+	 * Audio offset, in milliseconds, to suggest for the current route. It is 0 when the sound doesn't go through Bluetooth.
+	 */
+	public static function suggestedOffset():Int {
+		if (!audioRoute.bluetooth)
+			return 0;
+		if (audioRoute.address != "" && calibrated.exists(audioRoute.address))
+			return calibrated.get(audioRoute.address);
+		return routeLatency(audioRoute);
+	}
+
+	/**
+	 * Saves the offset the player calibrated for a Bluetooth audio device, so it comes back every time that device plays the sound.
+	 */
+	public static function setCalibration(address:String, ms:Int):Void {
+		if (address == null || address == "")
+			return;
+		calibrated.set(address, ms);
+		onCalibrationChanged.dispatch(calibrations());
+	}
+
+	public static function clearCalibration(address:String):Void {
+		if (calibrated.remove(address))
+			onCalibrationChanged.dispatch(calibrations());
+	}
+
+	/**
+	 * Calibrated offsets by device address. Save it and give it back with `setCalibrations()`.
+	 */
+	public static function calibrations():Map<String, Int>
+		return calibrated.copy();
+
+	public static function setCalibrations(values:Map<String, Int>):Void
+		calibrated = values != null ? values.copy() : new Map();
+
+	public static function calibrationOf(address:String):Null<Int>
+		return calibrated.get(address);
+
+	static function routeLatency(route:AudioRoute):Int {
+		if (!route.bluetooth)
+			return 0;
+		return route.measuredMs > 0 ? route.measuredMs : route.estimatedMs;
+	}
+
+	static function emptyRoute():AudioRoute
+		return {
+			bluetooth: false,
+			address: "",
+			name: "",
+			codec: UNKNOWN,
+			leAudio: false,
+			measuredMs: -1,
+			estimatedMs: 0,
+			device: null
+		};
+
+	static function readNativeRoute():Void {
+		final content:String = Backend.audioRoute();
+		if (content == null || content.length == 0)
+			return;
+		try {
+			nativeRoute = true;
+			applyRoute(Json.parse(content));
+		} catch (e:Dynamic) {}
+	}
+
+	static function applyRoute(data:Dynamic):Void {
+		if (data == null) {
+			setRoute(emptyRoute());
+			return;
+		}
+		final route:AudioRoute = emptyRoute();
+		route.bluetooth = data.bluetooth == true;
+		if (route.bluetooth) {
+			route.address = data.address != null ? Std.string(data.address) : "";
+			route.name = data.name != null ? Std.string(data.name) : "";
+			route.leAudio = data.leAudio == true;
+			route.measuredMs = data.measuredMs != null ? Std.int(data.measuredMs) : -1;
+			route.device = route.address != "" ? known.get(route.address) : null;
+			if (route.device == null && route.name != "")
+				route.device = audioByName(route.name);
+			if (route.device != null && route.address == "")
+				route.address = route.device.address;
+			var codec:AudioCodec = data.codec != null ? AudioLatency.codecFromString(Std.string(data.codec)) : UNKNOWN;
+			if (codec == UNKNOWN && route.leAudio)
+				codec = LC3;
+			if (codec == UNKNOWN)
+				codec = AudioLatency.codecFromName(route.name);
+			route.codec = codec;
+			route.estimatedMs = AudioLatency.estimate(codec, route.device != null ? route.device.kind : null);
+		}
+		setRoute(route);
+	}
+
+	static function audioByName(name:String):Null<BluetoothDevice> {
+		final wanted:String = simplify(name);
+		for (device in known)
+			if (device.isAudio && device.connected && simplify(device.name) == wanted)
+				return device;
+		return null;
+	}
+
+	static function deriveRoute():Void {
+		if (nativeRoute) {
+			readNativeRoute();
+			return;
+		}
+		var best:Null<BluetoothDevice> = null;
+		for (device in known)
+			if (device.isAudio && device.connected && (best == null || (best.kind == SPEAKER && device.kind != SPEAKER)))
+				best = device;
+		if (best == null) {
+			setRoute(emptyRoute());
+			return;
+		}
+		final codec:AudioCodec = AudioLatency.codecFromName(best.name);
+		setRoute({
+			bluetooth: true,
+			address: best.address,
+			name: best.displayName,
+			codec: codec,
+			leAudio: false,
+			measuredMs: -1,
+			estimatedMs: AudioLatency.estimate(codec, best.kind),
+			device: best
+		});
+	}
+
+	static function setRoute(route:AudioRoute):Void {
+		final previous:AudioRoute = audioRoute;
+		audioRoute = route;
+		if (previous.bluetooth != route.bluetooth
+			|| previous.address != route.address
+			|| previous.name != route.name
+			|| previous.codec != route.codec
+			|| previous.measuredMs != route.measuredMs)
+			onAudioRouteChanged.dispatch(route);
 	}
 
 	static function store(data:Dynamic):BluetoothDevice {

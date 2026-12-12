@@ -20,6 +20,8 @@ class BluetoothDevice {
 	public var signal(get, never):Float;
 	public var batteryLow(get, never):Bool;
 	public var remembered(get, never):Bool;
+	public var isAudio(get, never):Bool;
+	public var latency(get, never):Int;
 
 	public function new(address:String) {
 		this.address = address;
@@ -84,4 +86,10 @@ class BluetoothDevice {
 
 	function get_remembered():Bool
 		return Bluetooth.isRemembered(address);
+
+	function get_isAudio():Bool
+		return kind == HEADPHONES || kind == HEADSET || kind == SPEAKER;
+
+	function get_latency():Int
+		return Bluetooth.latencyOf(this);
 }

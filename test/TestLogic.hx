@@ -1,5 +1,6 @@
 import extension.bluetooth.Bluetooth;
 import extension.bluetooth.ControllerSlots;
+import extension.bluetooth.AudioCodec;
 
 class TestLogic {
 	static var checks:Int = 0;
@@ -90,6 +91,37 @@ class TestLogic {
 
 		event("unpaired", pad("A", "Xbox Wireless Controller", false));
 		check(ControllerSlots.slotOf("A") == -1 && ControllerSlots.reservedSlotOf("A") == -1, "unpair frees the slot");
+
+		final routes:Array<String> = [];
+		Bluetooth.onAudioRouteChanged.add(route -> routes.push(route.bluetooth ? route.name : "local"));
+		var audioConnected:String = "";
+		Bluetooth.onAudioConnected.add(device -> audioConnected = device.address);
+		event("connected", {
+			address: "H",
+			name: "AirPods Pro",
+			icon: "audio-headphones",
+			deviceClass: 0x240418,
+			paired: true,
+			connected: true
+		});
+		check(audioConnected == "H" && Bluetooth.get("H").isAudio, "audio device connects");
+		check(Bluetooth.audioRoute.bluetooth && Bluetooth.audioRoute.codec == AAC, "route goes to the headphones with AAC");
+		check(Bluetooth.suggestedOffset() == 200, "estimated offset " + Bluetooth.suggestedOffset());
+		Bluetooth.setCalibration("H", 172);
+		check(Bluetooth.suggestedOffset() == 172 && Bluetooth.get("H").latency == 172, "calibration wins");
+		Bluetooth.simulate({
+			type: "audioRoute",
+			route: {bluetooth: true, address: "H", name: "AirPods Pro", measuredMs: 160}
+		});
+		check(Bluetooth.audioRoute.measuredMs == 160 && Bluetooth.suggestedOffset() == 172, "measured route keeps calibration");
+		Bluetooth.clearCalibration("H");
+		check(Bluetooth.suggestedOffset() == 160, "measured latency " + Bluetooth.suggestedOffset());
+		Bluetooth.simulate({type: "audioRoute", route: {bluetooth: true, name: "Galaxy Buds3", leAudio: true}});
+		check(Bluetooth.audioRoute.codec == LC3 && Bluetooth.suggestedOffset() == 90, "LE Audio uses LC3");
+		Bluetooth.simulate({type: "audioRoute", route: {bluetooth: false}});
+		check(!Bluetooth.audioRoute.bluetooth && Bluetooth.suggestedOffset() == 0 && Bluetooth.activeAudio() == null, "local speakers");
+		check(routes.join(",") == "AirPods Pro,AirPods Pro,Galaxy Buds3,local", "route events " + routes.join(","));
+		check(extension.bluetooth.AudioLatency.codecFromString("aptX_LL") == APTX_LL, "codec parsing");
 
 		Sys.println('$checks checks, $failures failures');
 		if (failures > 0)
