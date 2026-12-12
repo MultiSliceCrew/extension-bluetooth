@@ -1,6 +1,7 @@
 import extension.bluetooth.Bluetooth;
 import extension.bluetooth.ControllerSlots;
 import extension.bluetooth.AudioCodec;
+import extension.bluetooth.ControllerPresence;
 
 class TestLogic {
 	static var checks:Int = 0;
@@ -122,6 +123,38 @@ class TestLogic {
 		check(!Bluetooth.audioRoute.bluetooth && Bluetooth.suggestedOffset() == 0 && Bluetooth.activeAudio() == null, "local speakers");
 		check(routes.join(",") == "AirPods Pro,AirPods Pro,Galaxy Buds3,local", "route events " + routes.join(","));
 		check(extension.bluetooth.AudioLatency.codecFromString("aptX_LL") == APTX_LL, "codec parsing");
+
+		final presence:Array<Bool> = [];
+		ControllerPresence.onChange.add(value -> presence.push(value));
+		ControllerPresence.includeBluetooth = false;
+		ControllerPresence.update();
+		check(!ControllerPresence.active, "no controller at start");
+		check(!ControllerPresence.addSystem("0", "uinput-fpc"), "fingerprint sensor is ignored");
+		check(!ControllerPresence.addSystem("1", "gpio-keys"), "phone buttons are ignored");
+		check(!ControllerPresence.active && ControllerPresence.count() == 0, "ignored devices do not count");
+		check(ControllerPresence.addSystem("2", "PowerA Xbox Series X Controller"), "PowerA is a controller");
+		check(ControllerPresence.active && presence.join(",") == "true", "controller turns presence on");
+		check(ControllerPresence.primaryType() == XBOX, "primary type is xbox");
+		ControllerPresence.removeSystem("2");
+		check(ControllerPresence.active, "grace keeps presence on right after a drop");
+		clock += 0.5;
+		ControllerPresence.addSystem("2", "PowerA Xbox Series X Controller");
+		clock += 2;
+		ControllerPresence.update();
+		check(ControllerPresence.active && presence.length == 1, "quick reconnect does not flicker");
+		ControllerPresence.setSystem([]);
+		clock += 2;
+		ControllerPresence.update();
+		check(!ControllerPresence.active && presence.join(",") == "true,false", "presence turns off after the grace");
+		ControllerPresence.includeBluetooth = true;
+		event("connected", pad("P", "DualSense Wireless Controller", true));
+		ControllerPresence.update();
+		check(ControllerPresence.active && ControllerPresence.primaryType() == PLAYSTATION, "bluetooth controller counts");
+		final before:Int = ControllerPresence.count();
+		ControllerPresence.addSystem("7", "DualSense Wireless Controller");
+		check(ControllerPresence.count() == before && ControllerPresence.controllers()[0].bluetooth, "same controller is not counted twice");
+		ControllerPresence.setSystem([{id: "8", name: "Steam Virtual Gamepad"}]);
+		check(ControllerPresence.count() == before + 1, "virtual Steam gamepad counts");
 
 		Sys.println('$checks checks, $failures failures');
 		if (failures > 0)
