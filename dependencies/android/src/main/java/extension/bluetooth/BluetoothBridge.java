@@ -20,6 +20,7 @@ import android.media.AudioTrack;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.hardware.input.InputManager;
 import android.provider.Settings;
 import android.view.InputDevice;
 import java.lang.reflect.Method;
@@ -38,6 +39,8 @@ public class BluetoothBridge {
 
     private static final int PERMISSION_CODE = 0x4254;
     private static final int HID_HOST = 4;
+    private static final int PAIRING_VARIANT_DISPLAY_PASSKEY = 4;
+    private static final int PAIRING_VARIANT_DISPLAY_PIN = 5;
     private static final int MAX_EVENTS = 256;
 
     private static final class Device {
@@ -270,12 +273,152 @@ public class BluetoothBridge {
                 if (input == null || input.isVirtual())
                     continue;
                 int sources = input.getSources();
-                if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK)
+                if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                        || isKeyboard(input) || isMouse(input))
                     names.add(input.getName().toLowerCase());
             }
         } catch (Exception e) {
         }
         return names;
+    }
+
+    private static boolean isGamepad(InputDevice input) {
+        int sources = input.getSources();
+        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK)
+            return true;
+        String name = input.getName() != null ? input.getName().toLowerCase() : "";
+        return name.contains("controller") || name.contains("gamepad") || name.contains("dualsense") || name.contains("dualshock") || name.contains("joy-con");
+    }
+
+    private static boolean isKeyboard(InputDevice input) {
+        return (input.getSources() & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                && input.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC && !isGamepad(input);
+    }
+
+    private static boolean isMouse(InputDevice input) {
+        int sources = input.getSources();
+        boolean pointer = (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
+        if (Build.VERSION.SDK_INT >= 26)
+            pointer = pointer || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
+        return pointer && !isGamepad(input);
+    }
+
+    private static boolean isExternal(InputDevice input) {
+        if (Build.VERSION.SDK_INT >= 29)
+            return input.isExternal();
+        try {
+            Method method = InputDevice.class.getMethod("isExternal");
+            Object value = method.invoke(input);
+            if (value instanceof Boolean)
+                return (Boolean) value;
+        } catch (Throwable e) {
+        }
+        return true;
+    }
+
+    private static JSONArray inputDeviceList() {
+        JSONArray result = new JSONArray();
+        Set<String> bluetoothNames = new HashSet<String>();
+        synchronized (lock) {
+            for (Device device : cache.values())
+                if (device.connected && device.name != null)
+                    bluetoothNames.add(device.name.toLowerCase());
+        }
+        try {
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice input = InputDevice.getDevice(id);
+                if (input == null || input.isVirtual())
+                    continue;
+                boolean keyboard = isKeyboard(input);
+                boolean mouse = isMouse(input);
+                if (!keyboard && !mouse)
+                    continue;
+                String name = input.getName() != null ? input.getName() : "";
+                JSONObject json = new JSONObject();
+                json.put("id", input.getDescriptor() != null ? input.getDescriptor() : String.valueOf(id));
+                json.put("name", name);
+                json.put("keyboard", keyboard);
+                json.put("mouse", mouse);
+                json.put("external", isExternal(input));
+                json.put("bluetooth", bluetoothNames.contains(name.toLowerCase()));
+                result.put(json);
+            }
+        } catch (Exception e) {
+        }
+        return result;
+    }
+
+    public static String inputDevices() {
+        return inputDeviceList().toString();
+    }
+
+    private static InputManager.InputDeviceListener inputListener = null;
+
+    private static final Runnable inputTask = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                JSONObject json = new JSONObject();
+                json.put("type", "inputDevices");
+                json.put("devices", inputDeviceList());
+                push(json);
+            } catch (Exception e) {
+            }
+        }
+    };
+
+    private static void scheduleInputDevices() {
+        handler.removeCallbacks(inputTask);
+        handler.postDelayed(inputTask, 250);
+    }
+
+    private static void registerInputListener(Context ctx) {
+        if (inputListener != null)
+            return;
+        try {
+            InputManager manager = (InputManager) ctx.getSystemService(Context.INPUT_SERVICE);
+            if (manager == null)
+                return;
+            inputListener = new InputManager.InputDeviceListener() {
+                @Override
+                public void onInputDeviceAdded(int deviceId) {
+                    scheduleInputDevices();
+                }
+
+                @Override
+                public void onInputDeviceRemoved(int deviceId) {
+                    scheduleInputDevices();
+                }
+
+                @Override
+                public void onInputDeviceChanged(int deviceId) {
+                    scheduleInputDevices();
+                }
+            };
+            manager.registerInputDeviceListener(inputListener, handler);
+            scheduleInputDevices();
+        } catch (Exception e) {
+            inputListener = null;
+        }
+    }
+
+    private static void pushPairingCode(String address, String code, String method) {
+        try {
+            JSONObject json = new JSONObject();
+            json.put("type", "pairingCode");
+            json.put("address", address);
+            json.put("code", code);
+            json.put("method", method);
+            push(json);
+        } catch (Exception e) {
+        }
+    }
+
+    private static String padCode(int value, int digits) {
+        String text = String.valueOf(Math.abs(value));
+        while (text.length() < digits)
+            text = "0" + text;
+        return text;
     }
 
     private static boolean isConnected(BluetoothDevice device, Set<String> inputNames, String name) {
@@ -454,6 +597,7 @@ public class BluetoothBridge {
         filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED);
         filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+        filter.addAction(BluetoothDevice.ACTION_PAIRING_REQUEST);
 
         try {
             if (Build.VERSION.SDK_INT >= 33)
@@ -465,6 +609,7 @@ public class BluetoothBridge {
         }
 
         registerAudioCallback();
+        registerInputListener(ctx);
 
         BluetoothAdapter adapter = adapter();
         if (adapter != null && hidProxy == null && canConnect()) {
@@ -520,6 +665,20 @@ public class BluetoothBridge {
             return;
 
         String address = device.getAddress();
+
+        if (BluetoothDevice.ACTION_PAIRING_REQUEST.equals(action)) {
+            int variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1);
+            int key = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, -1);
+            if (key >= 0) {
+                if (variant == BluetoothDevice.PAIRING_VARIANT_PASSKEY_CONFIRMATION)
+                    pushPairingCode(address, padCode(key, 6), "confirm");
+                else if (variant == PAIRING_VARIANT_DISPLAY_PASSKEY)
+                    pushPairingCode(address, padCode(key, 6), "display");
+                else if (variant == PAIRING_VARIANT_DISPLAY_PIN)
+                    pushPairingCode(address, padCode(key, 4), "pin");
+            }
+            return;
+        }
 
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             synchronized (lock) {

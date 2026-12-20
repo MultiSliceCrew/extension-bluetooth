@@ -2,6 +2,8 @@ import extension.bluetooth.Bluetooth;
 import extension.bluetooth.ControllerSlots;
 import extension.bluetooth.AudioCodec;
 import extension.bluetooth.ControllerPresence;
+import extension.bluetooth.InputPresence;
+import extension.bluetooth.DeviceClassifier;
 
 class TestLogic {
 	static var checks:Int = 0;
@@ -155,6 +157,70 @@ class TestLogic {
 		check(ControllerPresence.count() == before && ControllerPresence.controllers()[0].bluetooth, "same controller is not counted twice");
 		ControllerPresence.setSystem([{id: "8", name: "Steam Virtual Gamepad"}]);
 		check(ControllerPresence.count() == before + 1, "virtual Steam gamepad counts");
+
+		check(DeviceClassifier.kindOf(0x0540, "", "Logitech K380") == KEYBOARD, "keyboard from class");
+		check(DeviceClassifier.kindOf(0x0580, "", "MX Master 3") == MOUSE, "mouse from class");
+		check(DeviceClassifier.kindOf(0x05C0, "", "Keyboard with touchpad") == KEYBOARD, "combo is a keyboard");
+		check(DeviceClassifier.kindOf(0, "", "Magic Mouse") == MOUSE, "mouse from name");
+		check(DeviceClassifier.kindOf(0, "", "Keychron K2") == KEYBOARD, "keyboard from name");
+
+		final keyboardsConnected:Array<String> = [];
+		final miceConnected:Array<String> = [];
+		final miceGone:Array<String> = [];
+		Bluetooth.onKeyboardConnected.add(device -> keyboardsConnected.push(device.address));
+		Bluetooth.onMouseConnected.add(device -> miceConnected.push(device.address));
+		Bluetooth.onMouseDisconnected.add(device -> miceGone.push(device.address));
+
+		final keyboardData:Dynamic = {address: "K", name: "Logitech K380", icon: "", deviceClass: 0x0540, paired: true, connected: true, nearby: true};
+		final comboData:Dynamic = {address: "T", name: "Touch Keyboard", icon: "", deviceClass: 0x05C0, paired: true, connected: true, nearby: true};
+		final mouseData:Dynamic = {address: "M", name: "MX Anywhere", icon: "input-mouse", deviceClass: 0x0580, paired: true, connected: true, nearby: true};
+		event("connected", keyboardData);
+		event("connected", comboData);
+		event("connected", mouseData);
+		check(keyboardsConnected.join(",") == "K,T", "keyboard connect events " + keyboardsConnected.join(","));
+		check(miceConnected.join(",") == "T,M", "mouse connect events include the combo " + miceConnected.join(","));
+		check(Bluetooth.get("T").hasPointer && Bluetooth.get("T").isKeyboard && Bluetooth.get("T").isMouse, "combo has a pointer");
+		check(Bluetooth.get("K").isInput && !Bluetooth.get("K").isController, "keyboard is input, not a controller");
+		check(Bluetooth.isRemembered("K") && Bluetooth.isRemembered("M"), "keyboards and mice are remembered");
+
+		var code:Dynamic = null;
+		Bluetooth.onPairingCode.add(value -> code = value);
+		Bluetooth.simulate({type: "pairingCode", address: "K", code: "012345", method: "display"});
+		check(code != null && code.code == "012345" && code.method == extension.bluetooth.PairingCode.PairingMethod.DISPLAY && code.device == Bluetooth.get("K"), "pairing code event");
+
+		final keyboardChanges:Array<Bool> = [];
+		final mouseChanges:Array<Bool> = [];
+		InputPresence.onKeyboardChange.add(value -> keyboardChanges.push(value));
+		InputPresence.onMouseChange.add(value -> mouseChanges.push(value));
+		InputPresence.start();
+		check(InputPresence.keyboard && InputPresence.mouse, "bluetooth keyboard and mouse count");
+		check(InputPresence.keyboards().length == 2 && InputPresence.mice().length == 2, "presence lists");
+
+		event("disconnected", {address: "K", name: "Logitech K380", icon: "", deviceClass: 0x0540, paired: true, connected: false, nearby: true});
+		event("disconnected", {address: "T", name: "Touch Keyboard", icon: "", deviceClass: 0x05C0, paired: true, connected: false, nearby: true});
+		event("disconnected", {address: "M", name: "MX Anywhere", icon: "input-mouse", deviceClass: 0x0580, paired: true, connected: false, nearby: true});
+		check(miceGone.join(",") == "T,M", "mouse disconnect events");
+		check(InputPresence.keyboard, "keyboard stays during the grace time");
+		clock += 2;
+		InputPresence.update();
+		check(!InputPresence.keyboard && !InputPresence.mouse, "keyboard and mouse leave after the grace time");
+
+		Bluetooth.simulate({
+			type: "inputDevices",
+			devices: [
+				{id: "usb", name: "USB Keyboard", keyboard: true, mouse: false, external: true},
+				{id: "builtin", name: "Laptop Keyboard", keyboard: true, mouse: false, external: false},
+				{id: "virt", name: "Virtual", keyboard: true, mouse: false, external: true},
+				{id: "pad", name: "USB Optical Mouse", keyboard: false, mouse: true, external: true}
+			]
+		});
+		check(InputPresence.keyboards().length == 1 && InputPresence.keyboards()[0].id == "usb", "system keyboards skip built in and virtual ones");
+		check(InputPresence.keyboard && InputPresence.mouse, "system keyboard and mouse count");
+		Bluetooth.simulate({type: "inputDevices", devices: []});
+		clock += 2;
+		InputPresence.update();
+		check(!InputPresence.keyboard && !InputPresence.mouse, "system devices removed");
+		check(keyboardChanges.join(",") == "true,false,true,false", "keyboard changes " + keyboardChanges.join(","));
 
 		Sys.println('$checks checks, $failures failures');
 		if (failures > 0)

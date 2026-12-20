@@ -132,6 +132,14 @@ class Backend {
 		#end
 	}
 
+	public static function inputDevices():String {
+		#if android
+		return call("inputDevices", "()Ljava/lang/String;", [], "[]");
+		#else
+		return "[]";
+		#end
+	}
+
 	public static function devices():String {
 		#if android
 		return call("devices", "()Ljava/lang/String;", [], "[]");

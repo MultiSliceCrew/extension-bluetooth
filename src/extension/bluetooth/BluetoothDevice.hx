@@ -15,6 +15,26 @@ class BluetoothDevice {
 	public var controller(default, null):ControllerType = NONE;
 
 	public var isController(get, never):Bool;
+
+	/**
+	 * A keyboard, including keyboards with a touchpad.
+	 */
+	public var isKeyboard(get, never):Bool;
+
+	/**
+	 * A mouse, trackpad or trackball, or a keyboard with one built in.
+	 */
+	public var isMouse(get, never):Bool;
+
+	/**
+	 * A controller, keyboard or mouse.
+	 */
+	public var isInput(get, never):Bool;
+
+	/**
+	 * Whether a keyboard also moves a pointer, like keyboards with a touchpad.
+	 */
+	public var hasPointer(default, null):Bool = false;
 	public var busy(get, never):Bool;
 	public var displayName(get, never):String;
 	public var signal(get, never):Float;
@@ -57,6 +77,7 @@ class BluetoothDevice {
 
 		kind = DeviceClassifier.kindOf(deviceClass, icon, name);
 		controller = kind == GAMEPAD ? DeviceClassifier.controllerOf(name, vendor) : NONE;
+		hasPointer = kind == KEYBOARD && DeviceClassifier.hasPointer(deviceClass, name);
 	}
 
 	@:allow(extension.bluetooth.Bluetooth)
@@ -68,6 +89,15 @@ class BluetoothDevice {
 
 	private function get_isController():Bool
 		return kind == GAMEPAD;
+
+	function get_isKeyboard():Bool
+		return kind == KEYBOARD;
+
+	function get_isMouse():Bool
+		return kind == MOUSE || hasPointer;
+
+	function get_isInput():Bool
+		return kind == GAMEPAD || kind == KEYBOARD || kind == MOUSE;
 
 	private function get_busy():Bool
 		return Bluetooth.isBusy(address);

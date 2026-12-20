@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -254,6 +255,24 @@ namespace hxbt
 				pushResult(type, address, ok, error);
 			}).detach();
 		}
+	}
+
+	void reportPairingCode(const std::string &address, const std::string &code, const char *method)
+	{
+		std::lock_guard<std::mutex> guard(mutex);
+		push("{\"type\":\"pairingCode\",\"address\":\"" + escape(address) + "\",\"code\":\"" + escape(code) + "\",\"method\":\"" + method + "\"}");
+	}
+
+	std::string randomPin(int digits)
+	{
+		static std::mutex pinMutex;
+		static std::mt19937 engine(std::random_device{}());
+		std::lock_guard<std::mutex> guard(pinMutex);
+		std::uniform_int_distribution<int> digit(0, 9);
+		std::string result;
+		for (int i = 0; i < digits; i++)
+			result += static_cast<char>('0' + digit(engine));
+		return result;
 	}
 
 	int state()

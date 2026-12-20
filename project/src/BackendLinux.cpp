@@ -8,7 +8,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <functional>
 #include <sys/wait.h>
+#include <unistd.h>
 
 namespace hxbt
 {
@@ -73,6 +75,57 @@ namespace hxbt
 			if (exitCode != nullptr)
 				*exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 			return output;
+		}
+
+		std::string runStreaming(const std::string &command, const std::function<void(const std::string &)> &onLine)
+		{
+			std::string prefix = access("/usr/bin/stdbuf", X_OK) == 0 ? "/usr/bin/stdbuf -oL " : "";
+			std::string output;
+			FILE *pipe = popen((prefix + command + " 2>&1").c_str(), "r");
+			if (pipe == nullptr)
+				return output;
+
+			char chunk[512];
+			while (fgets(chunk, sizeof(chunk), pipe) != nullptr)
+			{
+				output += chunk;
+				onLine(clean(chunk));
+			}
+
+			pclose(pipe);
+			return output;
+		}
+
+		std::string digitsAfter(const std::string &line, const std::string &label)
+		{
+			size_t at = line.find(label);
+			if (at == std::string::npos)
+				return "";
+			std::string digits;
+			for (size_t i = at + label.size(); i < line.size(); i++)
+			{
+				char c = line[i];
+				if (c >= '0' && c <= '9')
+					digits += c;
+				else if (!digits.empty())
+					break;
+			}
+			return digits;
+		}
+
+		void readPairingLine(const std::string &address, const std::string &line)
+		{
+			std::string code = digitsAfter(line, "Passkey:");
+			if (!code.empty())
+			{
+				while (code.size() < 6)
+					code = "0" + code;
+				reportPairingCode(address, code, "display");
+				return;
+			}
+			code = digitsAfter(line, "PIN code:");
+			if (!code.empty())
+				reportPairingCode(address, code, "pin");
 		}
 
 		std::vector<std::string> lines(const std::string &text)
@@ -371,7 +424,8 @@ namespace hxbt
 
 			if (!device.paired)
 			{
-				std::string output = run("bluetoothctl --timeout 25 pair " + address);
+				std::string output = runStreaming("bluetoothctl --agent DisplayOnly --timeout 40 pair " + address,
+					[&address](const std::string &line) { readPairingLine(address, line); });
 				if (!succeeded(output, "Pairing successful") && !succeeded(output, "AlreadyExists"))
 				{
 					error = lastLine(output);

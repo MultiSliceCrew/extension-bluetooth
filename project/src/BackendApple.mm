@@ -4,6 +4,8 @@
 #import <Foundation/Foundation.h>
 
 #include <chrono>
+#include <cstring>
+#include <string>
 #include <thread>
 
 #if TARGET_OS_IPHONE
@@ -122,6 +124,8 @@ namespace hxbt
 @interface HxbtPairDelegate : NSObject <IOBluetoothDevicePairDelegate>
 @property(nonatomic, assign) BOOL finished;
 @property(nonatomic, assign) IOReturn result;
+@property(nonatomic, copy) NSString *address;
+@property(nonatomic, assign) BOOL keyboard;
 @end
 
 @implementation HxbtPairDelegate
@@ -130,6 +134,41 @@ namespace hxbt
 	self.result = error;
 	self.finished = YES;
 }
+
+- (void)devicePairingPasskeyNotification:(id)sender passkey:(BluetoothPasskey)passkey
+{
+	char code[8];
+	snprintf(code, sizeof(code), "%06u", (unsigned int)passkey);
+	hxbt::reportPairingCode(std::string(self.address != nil ? [self.address UTF8String] : ""), code, "display");
+}
+
+- (void)devicePairingUserConfirmationRequest:(id)sender numericValue:(BluetoothNumericValue)numericValue
+{
+	char code[8];
+	snprintf(code, sizeof(code), "%06u", (unsigned int)numericValue);
+	hxbt::reportPairingCode(std::string(self.address != nil ? [self.address UTF8String] : ""), code, "confirm");
+	[sender replyUserConfirmation:YES];
+}
+
+- (void)devicePairingPINCodeRequest:(id)sender
+{
+	std::string pin = self.keyboard ? hxbt::randomPin(6) : std::string("0000");
+	if (self.keyboard)
+		hxbt::reportPairingCode(std::string(self.address != nil ? [self.address UTF8String] : ""), pin, "pin");
+	BluetoothPINCode code;
+	memset(&code, 0, sizeof(code));
+	for (size_t i = 0; i < pin.size() && i < sizeof(code.data); i++)
+		code.data[i] = (UInt8)pin[i];
+	[sender replyPINCode:(ByteCount)pin.size() PINCode:&code];
+}
+
+#if !__has_feature(objc_arc)
+- (void)dealloc
+{
+	[_address release];
+	[super dealloc];
+}
+#endif
 @end
 #endif
 
@@ -273,6 +312,9 @@ namespace hxbt
 				if (![device isPaired])
 				{
 					HxbtPairDelegate *delegate = [[HxbtPairDelegate alloc] init];
+					delegate.address = [NSString stringWithUTF8String:address.c_str()];
+					const BluetoothClassOfDevice cod = [device classOfDevice];
+					delegate.keyboard = ((cod >> 8) & 0x1F) == 0x05 && (cod & 0x40) != 0;
 					IOBluetoothDevicePair *pair = [IOBluetoothDevicePair pairWithDevice:device];
 					pair.delegate = delegate;
 

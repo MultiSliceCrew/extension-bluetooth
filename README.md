@@ -68,6 +68,57 @@ FlxG.signals.preUpdate.add(ControllerPresence.update);
 
 Connected Bluetooth controllers count too (`includeBluetooth`), and a controller seen by both is counted once. Names in `ignoredNames`, like fingerprint readers and `gpio-keys` that some phones report as gamepads, never count. `disconnectGrace` (1.5 seconds) and `connectDelay` (0) stop the controls from flickering when a controller drops for a moment. `controllers()`, `count()` and `primaryType()` give the list and the type for button prompts.
 
+## Keyboards and mice
+
+Keyboards and mice are found, paired and connected like controllers, with their own events and lists.
+
+```haxe
+Bluetooth.onKeyboardFound.add(device -> showPopup(device.displayName));
+Bluetooth.onKeyboardConnected.add(device -> showConnected(device));
+Bluetooth.onMouseConnected.add(device -> FlxG.mouse.visible = true);
+Bluetooth.onMouseDisconnected.add(device -> FlxG.mouse.visible = false);
+
+for (device in Bluetooth.nearbyKeyboards())
+	device.connect();
+```
+
+`keyboards()`, `connectedKeyboards()`, `nearbyKeyboards()`, `mice()`, `connectedMice()`, `nearbyMice()`, `inputDevices()` and `connectedInputDevices()` list them. `BluetoothDevice.isKeyboard`, `isMouse` and `isInput` tell them apart; a keyboard with a touchpad has `hasPointer` and counts as both.
+
+### Pairing codes
+
+Most keyboards ask for a code typed on them while pairing. `onPairingCode` gives it so the game can show it:
+
+```haxe
+Bluetooth.onPairingCode.add(pairing -> switch (pairing.method) {
+	case DISPLAY, PIN: showMessage('Type ${pairing.code} on the keyboard and press Enter');
+	case CONFIRM: showMessage('Pairing code: ${pairing.code}');
+});
+```
+
+| Platform | Codes |
+| --- | --- |
+| Android | from the pairing request; the system dialog also shows |
+| Windows | passkey, number comparison and PIN, through an authentication callback |
+| macOS | passkey, number comparison and PIN, from the pairing delegate |
+| Linux | passkey and PIN from `bluetoothctl` |
+| iOS | system settings only |
+
+Older keyboards that ask for a PIN get a random 6 digit one; other legacy devices get `0000`. Number comparison is accepted automatically, as pairing already was.
+
+### Keyboard and mouse presence
+
+`InputPresence` tells whether a physical keyboard or mouse is connected, to hide touch controls, show a cursor or switch button prompts.
+
+```haxe
+import extension.bluetooth.InputPresence;
+
+InputPresence.start();
+InputPresence.onKeyboardChange.add(present -> touchControls.visible = !present);
+InputPresence.onMouseChange.add(present -> FlxG.mouse.visible = present);
+```
+
+On Android it follows the system input devices, which covers USB and Bluetooth keyboards and mice, and updates when one is plugged in or removed. On every platform connected Bluetooth keyboards and mice count too (`includeBluetooth`), and a device seen by both is counted once. Built in keyboards are left out (`externalOnly`), and so are virtual keyboards and phone buttons in `ignoredNames`. Other platforms can add devices with `addSystem()`, `removeSystem()` and `setSystem()`. `disconnectGrace` (1 second) and `connectDelay` (0) stop flickering. `keyboards()`, `mice()` and `devices()` list them, and `Bluetooth.systemInputDevices()` reads the Android list directly.
+
 ## Reconnecting and battery
 
 ```haxe
@@ -81,7 +132,7 @@ Bluetooth.onBatteryLow.add(device -> showWarning(device.displayName, device.batt
 var battery:Int = Bluetooth.batteryOf(FlxG.gamepads.lastActive.name);
 ```
 
-Controllers are remembered when they connect. With `autoReconnect`, a remembered controller that shows up in a scan is connected again (at most once every 20 seconds). `controllerByName()` finds the connected Bluetooth controller that best matches a gamepad name, or the only connected one.
+Controllers, keyboards and mice are remembered when they connect. With `autoReconnect`, a remembered one that shows up in a scan is connected again (at most once every 20 seconds). `controllerByName()` finds the connected Bluetooth controller that best matches a gamepad name, or the only connected one.
 
 ## Player slots
 

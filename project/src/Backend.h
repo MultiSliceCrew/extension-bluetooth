@@ -29,6 +29,10 @@ namespace hxbt
 		STATE_UNAUTHORIZED = 3
 	};
 
+	void reportPairingCode(const std::string &address, const std::string &code, const char *method);
+
+	std::string randomPin(int digits);
+
 	namespace backend
 	{
 		const char *name();

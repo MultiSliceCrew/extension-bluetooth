@@ -3,6 +3,7 @@ package extension.bluetooth;
 import extension.bluetooth.native.Backend;
 import haxe.Json;
 import haxe.Timer;
+import extension.bluetooth.InputPresence.InputDeviceInfo;
 
 using StringTools;
 
@@ -28,6 +29,23 @@ class Bluetooth {
 	public static final onAudioDisconnected:Signal<BluetoothDevice> = new Signal();
 	public static final onAudioRouteChanged:Signal<AudioRoute> = new Signal();
 	public static final onCalibrationChanged:Signal<Map<String, Int>> = new Signal();
+	public static final onKeyboardFound:Signal<BluetoothDevice> = new Signal();
+	public static final onKeyboardConnected:Signal<BluetoothDevice> = new Signal();
+	public static final onKeyboardDisconnected:Signal<BluetoothDevice> = new Signal();
+	public static final onMouseFound:Signal<BluetoothDevice> = new Signal();
+	public static final onMouseConnected:Signal<BluetoothDevice> = new Signal();
+	public static final onMouseDisconnected:Signal<BluetoothDevice> = new Signal();
+
+	/**
+	 * Dispatched while pairing when the device asks for a code, usually a keyboard that needs a number typed on it.
+	 * Show `code` to the player; `method` says what they should do with it.
+	 */
+	public static final onPairingCode:Signal<PairingCode> = new Signal();
+
+	/**
+	 * Dispatched when the keyboards and mice reported by the system input change, on Android.
+	 */
+	public static final onInputDevicesChanged:Signal<Array<InputDeviceInfo>> = new Signal();
 
 	/**
 	 * Where the game sound is playing right now. `bluetooth` is false when it plays on the device's own speakers or a cable.
@@ -160,6 +178,46 @@ class Bluetooth {
 	public static function nearbyControllers():Array<BluetoothDevice>
 		return [for (device in devices()) if (device.isController && device.nearby && !device.connected) device];
 
+	public static function keyboards():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isKeyboard) device];
+
+	public static function connectedKeyboards():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isKeyboard && device.connected) device];
+
+	public static function nearbyKeyboards():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isKeyboard && device.nearby && !device.connected) device];
+
+	public static function mice():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isMouse) device];
+
+	public static function connectedMice():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isMouse && device.connected) device];
+
+	public static function nearbyMice():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isMouse && device.nearby && !device.connected) device];
+
+	/**
+	 * Controllers, keyboards and mice.
+	 */
+	public static function inputDevices():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isInput) device];
+
+	public static function connectedInputDevices():Array<BluetoothDevice>
+		return [for (device in devices()) if (device.isInput && device.connected) device];
+
+	/**
+	 * Keyboards and mice the system input reports, Bluetooth or not. Only Android reports them; elsewhere it is empty.
+	 */
+	public static function systemInputDevices():Array<InputDeviceInfo> {
+		var list:Array<Dynamic> = [];
+		try {
+			list = Json.parse(Backend.inputDevices());
+		} catch (e:Dynamic) {
+			return [];
+		}
+		return list == null ? [] : [for (data in list) InputPresence.parseInfo(data)];
+	}
+
 	public static function get(address:String):Null<BluetoothDevice>
 		return known.get(address);
 
@@ -236,7 +294,7 @@ class Bluetooth {
 	static function checkBattery(device:BluetoothDevice):Void {
 		if (device.battery >= 0 && device.connected)
 			statsOf(device.address).battery(now(), device.battery);
-		if (!device.isController || device.battery < 0)
+		if (!device.isInput || device.battery < 0)
 			return;
 		final previous:Null<Int> = lastBattery.get(device.address);
 		if (previous != device.battery) {
@@ -256,7 +314,7 @@ class Bluetooth {
 	}
 
 	static function tryReconnect(device:BluetoothDevice):Void {
-		if (!autoReconnect || !device.isController || device.connected || device.busy || !remembered.contains(device.address))
+		if (!autoReconnect || !device.isInput || device.connected || device.busy || !remembered.contains(device.address))
 			return;
 		final now:Float = Timer.stamp();
 		final last:Null<Float> = reconnecting.get(device.address);
@@ -349,6 +407,8 @@ class Bluetooth {
 		return Backend.requestPermission();
 
 	public static function poll():Void {
+		if (InputPresence.listening)
+			InputPresence.update();
 		final content:String = Backend.pollEvents();
 		if (content == null || content.length == 0)
 			return;
@@ -380,6 +440,19 @@ class Bluetooth {
 			case "audioRoute":
 				nativeRoute = true;
 				applyRoute(event.route);
+			case "pairingCode":
+				final address:String = Std.string(event.address);
+				onPairingCode.dispatch({
+					address: address,
+					code: Std.string(event.code),
+					method: Std.string(event.method),
+					device: known.get(address)
+				});
+			case "inputDevices":
+				final list:Array<Dynamic> = event.devices != null ? event.devices : [];
+				final infos:Array<InputDeviceInfo> = [for (data in list) InputPresence.parseInfo(data)];
+				InputPresence.setSystem(infos);
+				onInputDevicesChanged.dispatch(infos);
 			case "connect", "disconnect", "forget":
 				final address:String = Std.string(event.address);
 				onActionResult.dispatch({
@@ -400,8 +473,13 @@ class Bluetooth {
 						onDeviceFound.dispatch(device);
 						if (device.isController && !device.connected && device.nearby) {
 							onControllerFound.dispatch(device);
-							tryReconnect(device);
 						}
+						if (device.isKeyboard && !device.connected && device.nearby)
+							onKeyboardFound.dispatch(device);
+						if (device.isMouse && !device.connected && device.nearby)
+							onMouseFound.dispatch(device);
+						if (device.isInput && !device.connected && device.nearby)
+							tryReconnect(device);
 					case "updated":
 						onDeviceUpdated.dispatch(device);
 					case "connected":
@@ -411,13 +489,19 @@ class Bluetooth {
 							onAudioConnected.dispatch(device);
 							deriveRoute();
 						}
-						if (device.isController) {
+						if (device.isInput) {
 							reconnecting.remove(device.address);
 							if (rememberConnected)
 								remember(device.address);
+						}
+						if (device.isController) {
 							onControllerConnected.dispatch(device);
 							resolveWaiting(device);
 						}
+						if (device.isKeyboard)
+							onKeyboardConnected.dispatch(device);
+						if (device.isMouse)
+							onMouseConnected.dispatch(device);
 					case "disconnected":
 						final deviceStats:DeviceStats = statsOf(device.address);
 						final wasUnstable:Bool = deviceStats.unstable;
@@ -429,10 +513,14 @@ class Bluetooth {
 						}
 						if (!wasUnstable && deviceStats.unstable)
 							onUnstable.dispatch(device);
-						if (device.isController) {
+						if (device.isInput)
 							batteryWarned.remove(device.address);
+						if (device.isController)
 							onControllerDisconnected.dispatch(device);
-						}
+						if (device.isKeyboard)
+							onKeyboardDisconnected.dispatch(device);
+						if (device.isMouse)
+							onMouseDisconnected.dispatch(device);
 					case "paired":
 						onPaired.dispatch(device);
 					case "unpaired":
@@ -638,6 +726,8 @@ class Bluetooth {
 			return a.connected ? -1 : 1;
 		if (a.isController != b.isController)
 			return a.isController ? -1 : 1;
+		if (a.isInput != b.isInput)
+			return a.isInput ? -1 : 1;
 		if (a.paired != b.paired)
 			return a.paired ? -1 : 1;
 		if (a.rssi != b.rssi)

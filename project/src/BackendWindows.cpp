@@ -52,6 +52,62 @@ namespace hxbt
 			return true;
 		}
 
+		struct PairingContext
+		{
+			HANDLE radio;
+			std::string address;
+		};
+
+		std::string padded(ULONG value, size_t digits)
+		{
+			std::string text = std::to_string(value);
+			while (text.size() < digits)
+				text = "0" + text;
+			return text;
+		}
+
+		BOOL CALLBACK onAuthenticate(LPVOID param, PBLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS request)
+		{
+			PairingContext *context = static_cast<PairingContext *>(param);
+			if (context == nullptr || request == nullptr)
+				return FALSE;
+
+			BLUETOOTH_AUTHENTICATE_RESPONSE response;
+			ZeroMemory(&response, sizeof(response));
+			response.bthAddressRemote = request->deviceInfo.Address;
+			response.authMethod = request->authenticationMethod;
+
+			switch (request->authenticationMethod)
+			{
+				case BLUETOOTH_AUTHENTICATION_METHOD_PASSKEY_NOTIFICATION:
+					reportPairingCode(context->address, padded(request->Passkey, 6), "display");
+					response.passkeyInfo.passkey = request->Passkey;
+					break;
+				case BLUETOOTH_AUTHENTICATION_METHOD_NUMERIC_COMPARISON:
+					reportPairingCode(context->address, padded(request->Numeric_Value, 6), "confirm");
+					response.numericCompInfo.NumericValue = request->Numeric_Value;
+					break;
+				case BLUETOOTH_AUTHENTICATION_METHOD_LEGACY:
+				{
+					const ULONG cod = request->deviceInfo.ulClassofDevice;
+					const bool keyboard = ((cod >> 8) & 0x1F) == 0x05 && (cod & 0x40) != 0;
+					const std::string pin = keyboard ? randomPin(6) : "0000";
+					if (keyboard)
+						reportPairingCode(context->address, pin, "pin");
+					response.pinInfo.pinLength = (UCHAR)pin.size();
+					for (size_t i = 0; i < pin.size() && i < BTH_MAX_PIN_SIZE; i++)
+						response.pinInfo.pin[i] = (UCHAR)pin[i];
+					break;
+				}
+				default:
+					response.negativeResponse = TRUE;
+					break;
+			}
+
+			BluetoothSendAuthenticationResponseEx(context->radio, &response);
+			return TRUE;
+		}
+
 		HANDLE openRadio()
 		{
 			BLUETOOTH_FIND_RADIO_PARAMS params = {sizeof(BLUETOOTH_FIND_RADIO_PARAMS)};
@@ -235,7 +291,12 @@ namespace hxbt
 
 			if (!info.fAuthenticated)
 			{
+				PairingContext context = {radio, address};
+				HBLUETOOTH_AUTHENTICATION_REGISTRATION registration = nullptr;
+				BluetoothRegisterForAuthenticationEx(&info, &registration, (PFN_AUTHENTICATION_CALLBACK_EX)&onAuthenticate, &context);
 				DWORD result = BluetoothAuthenticateDeviceEx(nullptr, radio, &info, nullptr, MITMProtectionNotRequired);
+				if (registration != nullptr)
+					BluetoothUnregisterAuthentication(registration);
 				if (result != ERROR_SUCCESS && result != ERROR_NO_MORE_ITEMS)
 				{
 					CloseHandle(radio);

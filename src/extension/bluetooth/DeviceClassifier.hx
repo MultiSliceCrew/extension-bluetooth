@@ -14,6 +14,37 @@ class DeviceClassifier {
 		"sega", "steam deck", "wireless controller", "gamepad+", "game controller"
 	];
 
+	static final KEYBOARD_NAMES:Array<String> = ["keyboard", "keys", "k380", "k480", "k780", "k810", "mx keys", "magic keyboard", "keychron", "typeboard"];
+
+	static final MOUSE_NAMES:Array<String> = ["mouse", "trackpad", "trackball", "touchpad", "mx master", "mx anywhere", "magic mouse", "pebble", "pointer"];
+
+	/**
+	 * Whether a keyboard also has a touchpad or a pointing stick, from its class or name.
+	 */
+	public static function hasPointer(deviceClass:Int, name:String):Bool {
+		if (majorClass(deviceClass) == MAJOR_PERIPHERAL && ((minorClass(deviceClass) >> 4) & 0x03) == 0x03)
+			return true;
+		return looksLikeMouse(name != null ? name.toLowerCase() : "");
+	}
+
+	public static function looksLikeKeyboard(lowerName:String):Bool {
+		if (lowerName == null || lowerName.length == 0)
+			return false;
+		for (part in KEYBOARD_NAMES)
+			if (lowerName.indexOf(part) != -1)
+				return true;
+		return false;
+	}
+
+	public static function looksLikeMouse(lowerName:String):Bool {
+		if (lowerName == null || lowerName.length == 0)
+			return false;
+		for (part in MOUSE_NAMES)
+			if (lowerName.indexOf(part) != -1)
+				return true;
+		return false;
+	}
+
 	public static function majorClass(deviceClass:Int):Int
 		return (deviceClass >> 8) & 0x1F;
 
@@ -39,7 +70,13 @@ class DeviceClassifier {
 					return looksLikeGamepad(lower) ? GAMEPAD : KEYBOARD;
 				if (high == 0x02)
 					return MOUSE;
-				return looksLikeGamepad(lower) ? GAMEPAD : OTHER;
+				if (looksLikeGamepad(lower))
+					return GAMEPAD;
+				if (looksLikeKeyboard(lower))
+					return KEYBOARD;
+				if (looksLikeMouse(lower))
+					return MOUSE;
+				return OTHER;
 			case MAJOR_AUDIO:
 				return switch (minor) {
 					case 0x01, 0x02: HEADSET;
@@ -61,9 +98,9 @@ class DeviceClassifier {
 
 		if (looksLikeGamepad(lower))
 			return GAMEPAD;
-		if (lower.indexOf("keyboard") != -1)
+		if (looksLikeKeyboard(lower))
 			return KEYBOARD;
-		if (lower.indexOf("mouse") != -1)
+		if (looksLikeMouse(lower))
 			return MOUSE;
 		if (looksLikeHeadphones(lower))
 			return HEADPHONES;

@@ -1,3 +1,16 @@
+1.5.0 (12/20/2026)
+------------------
+
+* Keyboard and mouse support: `onKeyboardFound`, `onKeyboardConnected`, `onKeyboardDisconnected`, `onMouseFound`, `onMouseConnected` and `onMouseDisconnected`
+* `keyboards()`, `connectedKeyboards()`, `nearbyKeyboards()`, `mice()`, `connectedMice()`, `nearbyMice()`, `inputDevices()` and `connectedInputDevices()`
+* `BluetoothDevice.isKeyboard`, `isMouse`, `isInput` and `hasPointer` for keyboards with a touchpad
+* Better keyboard and mouse detection from names, like K380, Keychron, MX Master and Magic Mouse
+* `onPairingCode` with the code to type on a keyboard while pairing, on Android, Windows, macOS and Linux; PIN keyboards get a random PIN instead of none
+* `InputPresence` tells whether a physical keyboard or mouse is connected, from the Android input devices and the connected Bluetooth ones, with `onKeyboardChange` and `onMouseChange`
+* `Bluetooth.systemInputDevices()` and `onInputDevicesChanged` on Android
+* Keyboards and mice are remembered, reconnected with `autoReconnect` and warned about with `onBatteryLow` like controllers
+* Linux pairs with the `DisplayOnly` agent so passkeys show without waiting for an answer
+
 1.4.0 (12/12/2026)
 ------------------
 
